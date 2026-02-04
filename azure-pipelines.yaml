@@ -1,0 +1,83 @@
+trigger:
+  branches:
+    include:
+    - dev
+    - prd
+    - stage
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+- stage: deploy_powerbi_file
+  condition: |
+    startsWith(variables['Build.SourceBranch'], 'refs/heads/')
+  jobs:
+    - job: upload_new_file
+      steps:
+      - task: AzureKeyVault@2
+        inputs:
+          azureSubscription: 'public_service_conn_'
+          KeyVaultName: 'duraflex-data-vault'
+          SecretsFilter: '*'
+          RunAsPreJob: true
+
+      - script: echo '$(Build.BuildNumber)'
+        displayName: "check branch name"
+
+      - script: |
+          echo "Installing Git LFS..."
+          sudo apt-get update
+          sudo apt-get install git-lfs -y
+          git lfs install
+        displayName: 'Install Git LFS'
+
+      - checkout: self
+        lfs: true
+        persistCredentials: true
+        fetchDepth: 0  
+
+      - task: UsePythonVersion@0
+        inputs:
+          versionSpec: '3.9'
+          addToPath: true
+          architecture: 'x64'
+        displayName: 'Set Python Version'
+
+      - script: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+        displayName: 'Install Python dependencies'
+
+      - script: |
+          echo "檢查 pbix 檔案變動..."
+          git fetch origin
+          echo "=============="
+          echo $(Build.SourceBranch)
+          if [ "$(git diff --name-only HEAD^ HEAD | grep '\.pbix$')" ]; then
+            echo "檔案變動已檢測到 (pbix)！"
+            git diff HEAD^ HEAD | grep '\.pbix$' || echo "顯示 pbix 檔案變更內容"
+          else
+            echo "沒有 pbix 檔案變動。"
+          fi
+        displayName: 'Check for file changes'
+
+      - script: |
+          if [ "$(Build.SourceBranchName)" == "prd" ]; then
+              export INSTANCE=PRD
+          elif [ "$(Build.SourceBranchName)" == "stage" ]; then
+              export INSTANCE=STAGE
+          elif [ "$(Build.SourceBranchName)" == "dev" ]; then
+              export INSTANCE=DEV
+          fi
+          echo "Deploying to $INSTANCE environment..."
+          echo $(Build.SourceBranch)
+          python --version
+          python main.py
+        env:
+          AZURE_CLIENT_ID: $(AZURE-CLIENT-ID)
+          AZURE_TENANT_ID: $(AZURE-TENANT-ID)
+          AZURE_CLIENT_SECRET: $(AZURE-CLIENT-SECRET)
+          AUTHORITY_URL: $(AZURE-AUTHORITY-URL)
+          SCOPES: $(AZURE-SCOPES-POWERBI-API)
+        displayName: 'Deploy to environment'

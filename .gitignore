@@ -1,0 +1,5 @@
+# local dev environment folder
+env0/*
+
+# ignore python ececute file
+/**/__pycache__
